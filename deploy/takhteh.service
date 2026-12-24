@@ -1,0 +1,23 @@
+[Unit]
+Description=Takhteh, Persian backgammon
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/env node /opt/takhteh/server/server.js
+WorkingDirectory=/opt/takhteh
+Environment=NODE_ENV=production HOST=127.0.0.1 PORT=8137 DATA_DIR=/var/lib/takhteh
+Restart=on-failure
+RestartSec=2
+# Runs as a throwaway account that can write only to /var/lib/takhteh
+DynamicUser=yes
+StateDirectory=takhteh
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,11 @@
+{
+  "name": "takhteh",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Persian backgammon: online, on one device, or against a neural network",
+  "scripts": { "start": "node server/server.js", "test": "node test/rules.test.mjs && node test/server.test.mjs" },
+  "engines": { "node": ">=18" },
+  "dependencies": { "ws": "^8.18.0" }
+}
