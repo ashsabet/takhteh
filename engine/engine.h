@@ -254,6 +254,7 @@ static inline float fexp(float x) {
 }
 static inline float sigm(float x) { return 1 / (1 + fexp(-x)); }
 
+// H1 is the room reserved for first-layer units; a network may use fewer (its `width`).
 template <int H1, int H2> struct Net {
   static const int NH1 = H1, NH2 = H2;
   alignas(64) float w1[NF][H1];
@@ -262,23 +263,46 @@ template <int H1, int H2> struct Net {
   alignas(64) float b2[H2];
   alignas(64) float w3[4][H2];
   alignas(64) float b3[H2];                                 // first three used
-  void forward(const Feat& f, float* __restrict h1, float* __restrict h2, float* z) const {
-    for (int j = 0; j < H1; j++) h1[j] = b1[j];
+  void forward(const Feat& f, float* __restrict h1, float* __restrict h2, float* z, int width) const {
+    const int H = width & ~63;                              // always a multiple of 64, which lets the compiler vectorise
+    for (int j = 0; j < H; j++) h1[j] = b1[j];
     int k = 0;
     for (; k + 6 <= f.n; k += 6) {                          // six rows at a time keeps the CPU's registers busy
       const float *__restrict a = w1[f.i[k]], *__restrict b = w1[f.i[k + 1]], *__restrict c = w1[f.i[k + 2]], *__restrict d = w1[f.i[k + 3]], *__restrict e = w1[f.i[k + 4]], *__restrict g = w1[f.i[k + 5]];
       const float *v = f.v + k; const float va = v[0], vb = v[1], vc = v[2], vd = v[3], ve = v[4], vg = v[5];
-      for (int j = 0; j < H1; j++) h1[j] += va * a[j] + vb * b[j] + vc * c[j] + vd * d[j] + ve * e[j] + vg * g[j];
+      for (int j = 0; j < H; j++) h1[j] += va * a[j] + vb * b[j] + vc * c[j] + vd * d[j] + ve * e[j] + vg * g[j];
     }
-    for (; k < f.n; k++) { const float* __restrict w = w1[f.i[k]]; float v = f.v[k]; for (int j = 0; j < H1; j++) h1[j] += v * w[j]; }
-    for (int j = 0; j < H1; j++) h1[j] = h1[j] > 0 ? h1[j] : 0;
-    for (int i = 0; i < H2; i++) { const float* __restrict w = w2[i]; float s = 0; for (int j = 0; j < H1; j++) s += w[j] * h1[j]; s += b2[i]; h2[i] = s > 0 ? s : 0; }
+    for (; k < f.n; k++) { const float* __restrict w = w1[f.i[k]]; float v = f.v[k]; for (int j = 0; j < H; j++) h1[j] += v * w[j]; }
+    for (int j = 0; j < H; j++) h1[j] = h1[j] > 0 ? h1[j] : 0;
+    for (int i = 0; i < H2; i++) { const float* __restrict w = w2[i]; float s = 0; for (int j = 0; j < H; j++) s += w[j] * h1[j]; s += b2[i]; h2[i] = s > 0 ? s : 0; }
     for (int o = 0; o < 3; o++) { float s = b3[o]; for (int i = 0; i < H2; i++) s += w3[o][i] * h2[i]; z[o] = s; }
   }
 };
-typedef Net<256, 32> ContactNet;
-typedef Net<64, 32> RaceNet;
-struct Brain { ContactNet c; RaceNet r; };
+static const int MAX_HIDDEN = 512, RACE_HIDDEN = 64;       // raise MAX_HIDDEN to try networks above 512 units
+typedef Net<MAX_HIDDEN, 32> ContactNet;
+typedef Net<RACE_HIDDEN, 32> RaceNet;
+struct Brain { ContactNet c; RaceNet r; int width; };       // width = first-layer units used by c
+
+// Network files hold only the units in use, so the file's size tells how wide the network is.
+template <class N, class F> static void eachRow(N& n, int width, F f) {
+  for (int i = 0; i < NF; i++) f(n.w1[i], width);
+  f(n.b1, width);
+  for (int i = 0; i < N::NH2; i++) f(n.w2[i], width);
+  f(n.b2, N::NH2); for (int i = 0; i < 4; i++) f(n.w3[i], N::NH2); f(n.b3, N::NH2);
+}
+static inline int netFloats(int width) { return (NF + 1 + 32) * width + 6 * 32; }
+static inline int fileFloats(int width) { return netFloats(width) + netFloats(RACE_HIDDEN); }
+static bool unpack(Brain& B, const float* p, int floats) {
+  int w = 0; for (int k = 64; k <= MAX_HIDDEN; k += 64) if (fileFloats(k) == floats) w = k;
+  if (!w) return false;
+  float* a = (float*)&B; for (int i = 0; i < (int)(sizeof(Brain) / 4); i++) a[i] = 0;
+  auto get = [&](float* d, int n) { for (int i = 0; i < n; i++) d[i] = *p++; };
+  eachRow(B.c, w, get); eachRow(B.r, RACE_HIDDEN, get); B.width = w; return true;
+}
+static void pack(Brain& B, float* p) {
+  auto put = [&](float* d, int n) { for (int i = 0; i < n; i++) *p++ = d[i]; };
+  eachRow(B.c, B.width, put); eachRow(B.r, RACE_HIDDEN, put);
+}
 
 static inline bool terminal(const Board& b, Out& o) {
   int me = onBoard(b.p[0]), op = onBoard(b.p[1]);
@@ -289,8 +313,8 @@ static inline bool terminal(const Board& b, Out& o) {
 static Out evalNet(const Brain& B, const Board& b) {
   Out o; if (terminal(b, o)) return o;
   Feat f; float z[3]; bool c = isContact(b); features(b, f, c);
-  if (c) { alignas(64) float h1[256], h2[32]; B.c.forward(f, h1, h2, z); }
-  else   { alignas(64) float h1[64], h2[32]; B.r.forward(f, h1, h2, z); }
+  if (c) { alignas(64) float h1[MAX_HIDDEN], h2[32]; B.c.forward(f, h1, h2, z, B.width); }
+  else   { alignas(64) float h1[RACE_HIDDEN], h2[32]; B.r.forward(f, h1, h2, z, RACE_HIDDEN); }
   o.w = sigm(z[0]); o.wg = sigm(z[1]); o.lg = sigm(z[2]);
   if (onBoard(b.p[1]) < 15) o.wg = 0; if (onBoard(b.p[0]) < 15) o.lg = 0;
   if (o.wg > o.w) o.wg = o.w; if (o.lg > 1 - o.w) o.lg = 1 - o.w;

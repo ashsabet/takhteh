@@ -2,8 +2,9 @@
 let ex; const ready = (async () => {
   const [w, n] = await Promise.all(['../ai/engine.wasm', '../ai/net.bin'].map(async u => { const r = await fetch(new URL(u, import.meta.url)); if (!r.ok) throw new Error(u + ' ' + r.status); return r.arrayBuffer(); }));
   ex = (await WebAssembly.instantiate(w)).instance.exports;
-  if (n.byteLength !== ex.net_size()) throw new Error('net.bin does not match engine.wasm');
+  if (n.byteLength > ex.net_max()) throw new Error('net.bin is too large for engine.wasm');
   new Uint8Array(ex.memory.buffer, ex.net_ptr(), n.byteLength).set(new Uint8Array(n)); ex.init();
+  if (!ex.load_net(n.byteLength)) throw new Error('net.bin does not match engine.wasm');
 })();
 // Each level: how many rolls to look ahead, and how much to blur its judgement.
 const LEVELS = { beginner: [0, 0.25], intermediate: [0, 0.10], advanced: [0, 0.04], expert: [2, 0] };
