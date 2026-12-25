@@ -5,8 +5,10 @@ extern "C" void* memset(void* d, int c, __SIZE_TYPE__ n) { char* p = (char*)d; w
 extern "C" void* memcpy(void* d, const void* s, __SIZE_TYPE__ n) { char* p = (char*)d; const char* q = (const char*)s; while (n--) *p++ = *q++; return d; }
 static Brain brain; static Searcher S; static Board io; static i8 mv[9]; static float res[4]; static MoveList tmp;
 #define API extern "C" __attribute__((visibility("default")))
-API void* net_ptr() { return &brain; }
-API int net_size() { return sizeof(Brain); }
+static float file[(NF + 33) * (MAX_HIDDEN + RACE_HIDDEN) + 2 * 6 * 32];
+API void* net_ptr() { return file; }                        // copy net.bin here, then call load_net
+API int net_max() { return sizeof file; }
+API int load_net(int bytes) { return unpack(brain, file, bytes / 4) ? brain.width : 0; }
 API i8* board_ptr() { return &io.p[0][0]; }
 API i8* move_ptr() { return mv; }
 API float* result_ptr() { return res; }

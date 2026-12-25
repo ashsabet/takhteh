@@ -88,7 +88,7 @@ The two house rules can be switched off under "House rules" on the start screen.
 ```bash
 npm ci
 npm start          # http://127.0.0.1:8137
-npm test           # rules, engine and a full online match
+npm test           # rules, engine, network and a full online match
 ```
 
 There is no build step for the website: edit the files in `public/` and restart. If you change the rules, change both `public/js/rules.js` and `engine/engine.h`, run `make wasm` in `engine/`, and run the tests, which check that the two agree.
@@ -132,18 +132,22 @@ Measured strength. GNU Backgammon, looking two rolls ahead, judged hundreds of d
 | Beginner level | 45.5 | 300 |
 
 ### On the Windows desktop
-Use Ubuntu inside WSL (`wsl --install -d Ubuntu` in an administrator PowerShell), then in the `takhteh` folder:
+Use Ubuntu inside WSL (`wsl --install -d Ubuntu` in an administrator PowerShell):
 
 ```bash
-sudo apt install -y clang lld make
-cd engine && make train
-./train td   20 28 td.bin                      # 20 minutes, 28 threads, from scratch
-./train look 60 28 mynet.bin td.bin            # refine it for an hour
-./train match 20000 28 mynet.bin 0 ../public/ai/net.bin 0     # yours against the one supplied
+sudo apt install -y git clang lld make
+cd ~ && git clone https://github.com/ashsabet/takhteh.git && cd takhteh/engine
+make train
+./train td   30 28 td512.bin --hidden 512           # 30 minutes, 28 threads, from scratch
+./train look 90 28 net512.bin td512.bin             # refine it for 90 minutes
+./train match 2000000 28 net512.bin 0 ../public/ai/net.bin 0     # yours against the current one
 ```
 
-A positive result in the last line means yours is stronger. To use it, copy `mynet.bin` over `public/ai/net.bin` and run `sudo bash deploy/install.sh` on the server. Things to try: more minutes, the layer sizes near the end of the network section in `engine.h` (then also `make wasm`), or new inputs in `features()`.
+`--hidden` sets the first-layer size of a new network: any multiple of 64 up to 512. `look` keeps the size of the network it starts from, and `match` can compare different sizes. The website reads any of these sizes too.
 
+The last line prints points per game for the first network, then the margin of luck. Positive means the first is stronger, but only trust a result at least twice the margin. A repeat uses the same dice, so play more games instead.
+
+To use a new network, copy it over `public/ai/net.bin`, run `npm test`, and install as usual. To go above 512 units, raise `MAX_HIDDEN` in `engine.h`, then run `make train` and `make wasm`. The other thing to try is new inputs in `features()`.
 
 ## License
 
